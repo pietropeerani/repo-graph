@@ -1,0 +1,195 @@
+<!--
+
+repo-graph
+==========
+
+Author:  Pietro Peerani
+Mail:    pietro.peerani@gmail.com
+License: MIT
+    
+-->
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    
+  <meta charset="UTF-8" />
+  <title>Pietro Peerani GitHub Repo Graph</title>
+  <script src="https://d3js.org/d3.v7.min.js"></script>
+  <script src="https://unpkg.com/force-graph"></script>
+  
+  <style>
+    body {
+      margin: 0;
+      background: #0e0e10;
+      font-family: system-ui;
+      color: white;
+    }
+    
+    #graph {
+      width: 100vw;
+      height: 100vh;
+    }
+    
+    #loading {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform:translate(-50%, -50%);
+      color: #aaa; font-size: 16px;
+    }
+  </style>
+  
+</head>
+
+<body>
+  
+  <div id="loading">Fetching GitHub data for @pietropeerani...</div>
+  <div id="graph"></div>
+
+  <script>
+    // Configuration
+    const username        = "pietropeerani";
+    const backgroundColor = "#0e0e10";
+    const repoColor       = "#60a5fa";
+    const topicColor      = "#34d399";
+    const linkColor       = "rgba(255,255,255,0.5)";
+    const nodeRelSize     = 8;
+    const rootRadius      = 15;
+    const topicRadius     = 9;
+    const repoRadius      = 6;
+
+    // Add topic-to-topic relationships here manually
+    const topicLinks = [
+      // { source: "react", target: "python" },
+    ];
+
+    async function fetchAllRepos(username) {
+      let page = 1;
+      let allRepos = [];
+      let fetchMore = true;
+
+      while (fetchMore) {
+        const res = await fetch(`https://api.github.com/users/${username}/repos?per_page=100&page=${page}`, {
+          headers: {
+            "Accept": "application/vnd.github.mercy-preview+json", // needed for topics
+          }
+        });
+
+        if (res.status === 403) {
+          console.warn("Got 403 Forbidden");
+          break;
+        }
+
+        if (res.status === 429) {
+          console.warn("Rate limit hit! Stopping fetch.");
+          break;
+        }
+          
+        const repos = await res.json();
+
+        if (!repos || repos.length === 0) {
+          fetchMore = false; // no more repos
+        } else {
+          allRepos = allRepos.concat(repos);
+          page++;
+        }
+      }
+
+      return allRepos;
+    }
+
+
+    async function fetchGitHubData() {
+      const repos = await fetchAllRepos(username);
+
+      const nodes = [];
+      const links = [];
+
+      repos.forEach(repo => {
+
+        if (!repo.topics || repo.topics.length === 0) return;
+
+        const repoNode = {
+          id: repo.name,
+          name: repo.name,
+          type: "repo",
+          url: repo.html_url
+        };
+        nodes.push(repoNode);
+
+        if (Array.isArray(repo.topics)) {
+          repo.topics.forEach(topic => {
+            if (!nodes.find(n => n.id === topic)) {
+              nodes.push({ id: topic, name: topic, type: "topic" });
+            }
+            links.push({ source: repo.name, target: topic });
+          });
+        }
+      });
+
+      // Add manual topic–topic links
+      topicLinks.forEach(l => links.push(l));
+
+      return { nodes, links };
+    }
+
+    async function init() {
+      const data = await fetchGitHubData();
+      document.getElementById("loading").style.display = "none";
+
+      const Graph = ForceGraph()(document.getElementById("graph"))
+        .graphData(data)
+        .backgroundColor(backgroundColor)
+        .linkColor(() => linkColor)
+        .nodeRelSize(nodeRelSize)
+        .nodeId("id")
+        .nodeCanvasObject((node, ctx, globalScale) => {
+          const label = node.name;
+          const fontSize = 12 / globalScale;
+          const circleColor = node.type === "repo" ? repoColor : topicColor;
+
+          // Circle
+          ctx.beginPath();
+          var radius;
+          if (node.type === 'topic') {
+            if (node.name === 'programming') {
+                radius = rootRadius;
+            } else {
+                radius = topicRadius;
+            }
+          } else {
+            radius = repoRadius;
+          }
+          ctx.arc(node.x, node.y, radius, 0, 2 * Math.PI, false);
+          ctx.fillStyle = circleColor;
+          ctx.shadowBlur = 4;
+          ctx.shadowColor = circleColor;
+          ctx.fill();
+          ctx.shadowBlur = 0;
+
+          // Label
+          ctx.font = `${fontSize}px Sans-Serif`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "top";
+          ctx.fillStyle = "rgba(255, 255, 255, 0.8)";
+          ctx.fillText(label, node.x, node.y + 8);
+        })
+        .onNodeClick(node => {
+          if (node.url) window.open(node.url, "_blank");
+        })
+        .onNodeHover(node => {
+          document.body.style.cursor = node ? "pointer" : "default";
+        });
+        
+        // Spread nodes
+        Graph.d3Force('charge').strength(-600);       // stronger repulsion
+        Graph.d3Force('link').distance(40);          // longer links
+        Graph.d3Force('collision', d3.forceCollide().radius(8)); // avoid overlap
+    }
+
+    init();
+  </script>
+</body>
+
+</html>
